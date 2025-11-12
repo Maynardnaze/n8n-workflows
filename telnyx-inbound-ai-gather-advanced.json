@@ -1,0 +1,699 @@
+{
+  "name": "Telnyx Inbound Call - AI Gather (Advanced Multi-Field)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "telnyx-inbound-advanced",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-telnyx-inbound",
+      "name": "Telnyx Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "webhookId": "telnyx-call-control-advanced",
+      "notes": "Receives all Telnyx Call Control webhooks"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract event data from Telnyx webhook\nconst body = $input.item.json.body || $input.item.json;\nconst eventType = body?.data?.event_type;\nconst payload = body?.data?.payload || {};\nconst callControlId = payload?.call_control_id;\nconst callSessionId = payload?.call_session_id;\n\n// Return structured data\nreturn {\n  json: {\n    event_type: eventType,\n    call_control_id: callControlId,\n    call_session_id: callSessionId,\n    from: payload?.from,\n    to: payload?.to,\n    direction: payload?.direction,\n    state: payload?.state,\n    payload: payload,\n    raw_body: body\n  }\n};"
+      },
+      "id": "parse-webhook-data",
+      "name": "Parse Webhook Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "notes": "Extract and structure webhook data"
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.event_type }}",
+                    "rightValue": "call.initiated"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "call_initiated"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.event_type }}",
+                    "rightValue": "call.answered"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "call_answered"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.event_type }}",
+                    "rightValue": "call.ai_gather.ended"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "ai_gather_ended"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "switch-event-type",
+      "name": "Route by Event Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [680, 300],
+      "notes": "Route to appropriate handler based on Telnyx event"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telnyx.com/v2/calls/{{ $json.call_control_id }}/actions/answer",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "options": {}
+      },
+      "id": "answer-call",
+      "name": "Answer Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 100],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "telnyx-api-key",
+          "name": "Telnyx API Key"
+        }
+      },
+      "notes": "Answer the inbound call"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telnyx.com/v2/calls/{{ $json.call_control_id }}/actions/gather_using_ai",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\n  \"greeting\": \"Thank you for calling! To help you better, I need to collect some information. Please tell me your first name, last name, email address, and phone number. You can say it all at once or I'll guide you through it.\",\n  \"parameters\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"first_name\": {\n        \"type\": \"string\",\n        \"description\": \"Caller's first name\"\n      },\n      \"last_name\": {\n        \"type\": \"string\",\n        \"description\": \"Caller's last name\"\n      },\n      \"email\": {\n        \"type\": \"string\",\n        \"format\": \"email\",\n        \"description\": \"Caller's email address\"\n      },\n      \"phone\": {\n        \"type\": \"string\",\n        \"pattern\": \"^\\\\+?[1-9]\\\\d{1,14}$\",\n        \"description\": \"Caller's callback phone number in E.164 format\"\n      },\n      \"reason\": {\n        \"type\": \"string\",\n        \"description\": \"Brief reason for calling (optional)\"\n      }\n    },\n    \"required\": [\"first_name\", \"last_name\", \"email\", \"phone\"]\n  },\n  \"voice\": \"Polly.Joanna\",\n  \"send_partial_results\": true,\n  \"send_message_history_updates\": false,\n  \"language\": \"en-US\",\n  \"max_duration\": 120\n}",
+        "options": {}
+      },
+      "id": "gather-using-ai",
+      "name": "Gather Using AI (Multi-Field)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "telnyx-api-key",
+          "name": "Telnyx API Key"
+        }
+      },
+      "notes": "Start AI gather to collect multiple fields"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract AI gather results\nconst payload = $input.item.json.payload || {};\nconst parameters = payload?.parameters || {};\n\n// Extract and clean fields\nconst firstName = (parameters?.first_name || '').trim();\nconst lastName = (parameters?.last_name || '').trim();\nconst email = (parameters?.email || '').toLowerCase().trim();\nconst phone = (parameters?.phone || '').replace(/[^+\\d]/g, '');\nconst reason = (parameters?.reason || '').trim();\n\nconst transcript = payload?.transcript || '';\nconst status = payload?.status || '';\n\n// Validation\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst phoneRegex = /^\\+?[1-9]\\d{1,14}$/;\n\nconst isValidEmail = emailRegex.test(email);\nconst isValidPhone = phoneRegex.test(phone);\nconst hasAllRequired = firstName && lastName && email && phone;\n\n// Calculate completeness score\nlet completenessScore = 0;\nif (firstName) completenessScore += 20;\nif (lastName) completenessScore += 20;\nif (isValidEmail) completenessScore += 30;\nif (isValidPhone) completenessScore += 30;\n\nreturn {\n  json: {\n    call_control_id: $input.item.json.call_control_id,\n    call_session_id: $input.item.json.call_session_id,\n    from: $input.item.json.from,\n    to: $input.item.json.to,\n    \n    // Captured fields\n    first_name: firstName,\n    last_name: lastName,\n    email: email,\n    phone: phone,\n    reason: reason,\n    \n    // Validation flags\n    email_valid: isValidEmail,\n    phone_valid: isValidPhone,\n    all_required_present: hasAllRequired,\n    completeness_score: completenessScore,\n    \n    // Metadata\n    transcript: transcript,\n    gather_status: status,\n    captured_at: new Date().toISOString(),\n    raw_parameters: parameters\n  }\n};"
+      },
+      "id": "process-ai-gather-results",
+      "name": "Process AI Gather Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 500],
+      "notes": "Validate and structure captured data"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "leftValue": "={{ $json.all_required_present }}"
+            },
+            {
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "leftValue": "={{ $json.email_valid }}"
+            },
+            {
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "leftValue": "={{ $json.phone_valid }}"
+            }
+          ]
+        }
+      },
+      "id": "validate-all-fields",
+      "name": "All Fields Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1120, 500],
+      "notes": "Check if all required fields are valid"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telnyx.com/v2/calls/{{ $json.call_control_id }}/actions/speak",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\n  \"payload\": \"Perfect! Let me confirm your information. Your name is {{ $json.first_name }} {{ $json.last_name }}, email is {{ $json.email }}, and callback number is {{ $json.phone }}. {{ $json.reason ? 'You mentioned: ' + $json.reason + '.' : '' }} Thank you for providing this information. A representative will contact you shortly.\",\n  \"voice\": \"Polly.Joanna\",\n  \"language\": \"en-US\"\n}",
+        "options": {}
+      },
+      "id": "confirm-all-fields",
+      "name": "Confirm All Information",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "telnyx-api-key",
+          "name": "Telnyx API Key"
+        }
+      },
+      "notes": "Read back all captured information"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build dynamic error message based on what's missing\nconst issues = [];\n\nif (!$json.first_name) issues.push('first name');\nif (!$json.last_name) issues.push('last name');\nif (!$json.email_valid) issues.push('valid email address');\nif (!$json.phone_valid) issues.push('valid phone number');\n\nlet message = \"I apologize, but I wasn't able to capture \";\n\nif (issues.length === 1) {\n  message += `a ${issues[0]}.`;\n} else if (issues.length === 2) {\n  message += `a ${issues[0]} and ${issues[1]}.`;\n} else {\n  const lastIssue = issues.pop();\n  message += issues.join(', ') + `, and ${lastIssue}.`;\n}\n\nmessage += \" Please hold while I transfer you to an agent who can assist you further, or you may call back and try again.\";\n\nreturn {\n  json: {\n    ...$json,\n    error_message: message,\n    missing_fields: issues\n  }\n};"
+      },
+      "id": "build-error-message",
+      "name": "Build Error Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 600],
+      "notes": "Create contextual error message"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telnyx.com/v2/calls/{{ $json.call_control_id }}/actions/speak",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\n  \"payload\": \"{{ $json.error_message }}\",\n  \"voice\": \"Polly.Joanna\",\n  \"language\": \"en-US\"\n}",
+        "options": {}
+      },
+      "id": "speak-error-message",
+      "name": "Speak Error Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 600],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "telnyx-api-key",
+          "name": "Telnyx API Key"
+        }
+      },
+      "notes": "Notify caller of issues"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telnyx.com/v2/calls/{{ $json.call_control_id }}/actions/hangup",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "options": {}
+      },
+      "id": "hangup-call-success",
+      "name": "Hangup Call (Success)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "telnyx-api-key",
+          "name": "Telnyx API Key"
+        }
+      },
+      "notes": "End the call after successful capture"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telnyx.com/v2/calls/{{ $json.call_control_id }}/actions/transfer",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\n  \"to\": \"+15551234567\",\n  \"from\": \"{{ $json.to }}\",\n  \"timeout_secs\": 30\n}",
+        "options": {}
+      },
+      "id": "transfer-to-agent",
+      "name": "Transfer to Agent (Optional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1780, 600],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "telnyx-api-key",
+          "name": "Telnyx API Key"
+        }
+      },
+      "notes": "Optional: Transfer to live agent on failure"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ {\"status\": \"success\", \"message\": \"Webhook processed\"} }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "webhook-response-success",
+      "name": "Respond to Webhook (Success)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1780, 400],
+      "notes": "Always respond 200 OK to Telnyx"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ {\"status\": \"success\", \"message\": \"Webhook processed\"} }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "webhook-response-transferred",
+      "name": "Respond to Webhook (Transferred)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2000, 600],
+      "notes": "Always respond 200 OK to Telnyx"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ {\"status\": \"success\", \"message\": \"Event received\"} }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "webhook-response-other",
+      "name": "Respond to Webhook (Other)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [900, 700],
+      "notes": "Acknowledge other events"
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "resource": "spreadsheet",
+        "sheetName": "Lead Captures",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.captured_at }}",
+            "from_number": "={{ $json.from }}",
+            "to_number": "={{ $json.to }}",
+            "first_name": "={{ $json.first_name }}",
+            "last_name": "={{ $json.last_name }}",
+            "email": "={{ $json.email }}",
+            "phone": "={{ $json.phone }}",
+            "reason": "={{ $json.reason }}",
+            "completeness_score": "={{ $json.completeness_score }}",
+            "transcript": "={{ $json.transcript }}",
+            "call_session_id": "={{ $json.call_session_id }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "save-to-google-sheets",
+      "name": "Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1340, 800],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-credentials",
+          "name": "Google Sheets Account"
+        }
+      },
+      "notes": "Save captured lead data to Google Sheets"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={\n  \"text\": \"🎉 New Lead Captured!\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": {\n        \"type\": \"plain_text\",\n        \"text\": \"🎉 New Lead Captured!\"\n      }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Name:*\\n{{ $json.first_name }} {{ $json.last_name }}\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Email:*\\n{{ $json.email }}\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Phone:*\\n{{ $json.phone }}\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Reason:*\\n{{ $json.reason || 'Not provided' }}\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Score:*\\n{{ $json.completeness_score }}%\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*Time:*\\n{{ $json.captured_at }}\"\n        }\n      ]\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "notify-slack",
+      "name": "Notify Slack (Optional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 950],
+      "notes": "Optional: Send Slack notification for new leads"
+    }
+  ],
+  "connections": {
+    "Telnyx Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Webhook Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Webhook Data": {
+      "main": [
+        [
+          {
+            "node": "Route by Event Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Event Type": {
+      "main": [
+        [
+          {
+            "node": "Answer Call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gather Using AI (Multi-Field)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process AI Gather Results",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook (Other)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process AI Gather Results": {
+      "main": [
+        [
+          {
+            "node": "All Fields Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All Fields Valid?": {
+      "main": [
+        [
+          {
+            "node": "Confirm All Information",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Save to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Slack (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm All Information": {
+      "main": [
+        [
+          {
+            "node": "Hangup Call (Success)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Message": {
+      "main": [
+        [
+          {
+            "node": "Speak Error Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Speak Error Message": {
+      "main": [
+        [
+          {
+            "node": "Transfer to Agent (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hangup Call (Success)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook (Success)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transfer to Agent (Optional)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook (Transferred)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Call": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook (Other)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gather Using AI (Multi-Field)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook (Other)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2025-11-12T15:11:00.000Z",
+      "updatedAt": "2025-11-12T15:11:00.000Z",
+      "id": "telnyx",
+      "name": "telnyx"
+    },
+    {
+      "createdAt": "2025-11-12T15:11:00.000Z",
+      "updatedAt": "2025-11-12T15:11:00.000Z",
+      "id": "call-control",
+      "name": "call-control"
+    },
+    {
+      "createdAt": "2025-11-12T15:11:00.000Z",
+      "updatedAt": "2025-11-12T15:11:00.000Z",
+      "id": "advanced",
+      "name": "advanced"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2025-11-12T15:11:00.000Z",
+  "versionId": "1"
+}
